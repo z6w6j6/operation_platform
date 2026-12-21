@@ -1,0 +1,10 @@
+node_modules/
+dist/
+original/
+data/
+src/*.md
+!src/template.md
+public/*.png
+extension/accounts.json
+.env*
+.wrangler/
