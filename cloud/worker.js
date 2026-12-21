@@ -16,6 +16,7 @@ function redirect(cookie){
 export default {async fetch(req,env){
  const url=new URL(req.url)
  if(url.protocol!=='https:')return Response.redirect(site,301)
+ if(url.origin==='https://operation-platform-6po.pages.dev'&&req.method==='GET')return Response.redirect(site+'/',302)
  if(url.origin!==site)return new Response('Private workspace',{status:403,headers})
  const path=url.pathname
  if(!['GET','POST','HEAD'].includes(req.method))return json({},405)
