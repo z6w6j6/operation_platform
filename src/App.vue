@@ -9,7 +9,7 @@ const online=location.origin==="https://zhanwj.kdns.fr"
 const tables=ref([]),ready=ref(false),saving=ref(false)
 let version,chain=Promise.resolve()
 const tab=ref(3), query=ref(''), qty=ref(1), style=ref('S001'), dialog=ref(), draft=ref([]), editing=ref(-1)
-const sync=ref(localStorage.getItem('sync')==='1'), status=ref('等待浏览器扩展连接'), error=ref('')
+const sync=ref(localStorage.getItem('sync')==='1'), status=ref('未收到扩展数据，请检查扩展是否已加载、作品管理页是否已绑定'), error=ref('')
 const current=computed(()=>tables.value[tab.value])
 const selected=ref('')
 const accounts=computed(()=>[...new Set([...presets.value.map(pair=>pair.join(' / ')),...tables.value[3].rows.map(accountKey)])])
@@ -23,8 +23,13 @@ function choose(key){
 const rows=computed(()=>current.value.rows.map((row,i)=>({row,i})).reverse().filter(({row})=>![3,4].includes(tab.value)||ids.value.has(row[0])).filter(({row})=>row.join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
 const materials=computed(()=>tables.value[1].rows.filter(r=>r[0]===style.value))
 const latest=computed(()=>Object.values(Object.fromEntries(tables.value[4].rows.filter(r=>ids.value.has(r[0])).map(r=>[r[0],r]))))
-function sum(j){
- const values=latest.value.map(r=>r[j]).filter(v=>/^\d+$/.test(v))
+const overview=computed(()=>accounts.value.map(key=>{
+ const list=filterPosts(tables.value[3].rows,key)
+ const snapshots=latest.value.filter(r=>list.some(p=>p[0]===r[0]))
+ return [key,list.length||'待采集',...[3,5,6,7,8].map(j=>sum(j,snapshots)),snapshots.map(r=>r[1]).sort().at(-1)||'—']
+}))
+function sum(j,source=latest.value){
+ const values=source.map(r=>r[j]).filter(v=>/^\d+$/.test(v))
  return values.length?values.reduce((a,b)=>a+Number(b),0).toLocaleString():'—'
 }
 async function reload(){
@@ -140,8 +145,10 @@ setInterval(request,15000)
 <p v-if="error" role="alert">{{error}}</p>
 <nav aria-label="账号筛选"><button v-for="key in ['',...accounts]" :key="key" :class="{active:selected===key}" @click="choose(key)">{{key||'全部账号'}}</button></nav>
 <p v-if="online&&!tables.some(t=>t.rows.length)">首次使用，请选择私有迁移文件 <input type="file" accept=".json" @change="restore"></p>
-<section class="stats"><div v-for="(v,k) in {'已发布':posts.length,'浏览 / 播放':sum(3),'点赞':sum(5),'收藏':sum(7)}" :key="k">{{k}}<b>{{v}}</b></div></section>
-<p>账号筛选适用于总览、发布记录和平台数据快照。每篇取最后录入的快照，未知值不参与合计。{{online?"修改自动保存到云端。":"修改自动保存到项目 data 目录。"}}</p>
+<section class="stats"><div v-for="(v,k) in {'已录入作品':posts.length||'待采集','浏览 / 播放':sum(3),'点赞':sum(5),'收藏':sum(7)}" :key="k">{{k}}<b>{{v}}</b></div></section>
+<div v-if="!selected" class="scroll"><table><thead><tr><th v-for="h in ['账号','作品','浏览 / 播放','赞','评论','收藏','分享','最近采集']" :key="h">{{h}}</th></tr></thead>
+<tbody><tr v-for="r in overview" :key="r[0]"><td><button @click="choose(r[0])">{{r[0]}}</button></td><td v-for="(v,i) in r.slice(1)" :key="i">{{v}}</td></tr></tbody></table></div>
+<p>待采集表示台账尚无作品记录。账号筛选适用于总览、发布记录和平台数据快照。每篇取最后录入的快照，未知值不参与合计。{{online?"修改自动保存到云端。":"修改自动保存到项目 data 目录。"}}</p>
 <nav><button v-for="(t,i) in tables" :key="i" :class="{active:i===tab}" @click="tab=i">{{t.name}}</button></nav>
 <article>
 <div class="top"><h2>{{current.name}}</h2><input type="search" v-model="query" placeholder="搜索本表记录"><button class="primary" @click="edit()">＋ 新增</button></div>
