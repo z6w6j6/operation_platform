@@ -15,6 +15,42 @@ const selected=ref('')
 const accounts=computed(()=>[...new Set([...presets.value.map(pair=>pair.join(' / ')),...tables.value[3].rows.map(accountKey)])])
 const posts=computed(()=>filterPosts(tables.value[3].rows,selected.value))
 const ids=computed(()=>new Set(posts.value.map(p=>p[0])))
+const names=ref({}), settings=ref(), draftNames=ref({}), batchText=ref(''), importBox=ref()
+function display(key){
+ const name=names.value[key]
+ return name&&key.split(' / ').slice(1).join(' / ')!==name?key+'（'+name+'）':key
+}
+function documentText(){
+ return '<!-- account-names '+encodeURIComponent(JSON.stringify(names.value))+' -->\n'+markdown(tables.value)
+}
+function editNames(){
+ draftNames.value={...names.value}
+ settings.value.showModal()
+}
+async function saveNames(){
+ names.value={...draftNames.value}
+ await persist()
+ settings.value.close()
+}
+async function importRows(){
+ const [platform,...rest]=selected.value.split(' / ')
+ const account=rest.join(' / ')
+ let items
+ try{
+  items=batchText.value.trim().split(/\r?\n/).map(line=>{
+   const [date,title,...values]=line.split('\t')
+   if(!account||!title||!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(date)||values.length!==5||values.some(s=>!/^\d+$/.test(s)))throw Error()
+   const [views,comments,likes,saves,shares]=values.map(Number)
+   const prior=posts.value.find(p=>p[2]===date&&p[3]===title&&p[8]!=='—')
+   const id=prior?.[8]||'匹配:'+date+':'+encodeURIComponent(title)
+   return {platform,account,id,date,title,views,comments,likes,saves,shares}
+  })
+ }catch{return alert('请检查标题、时间和五项数值，列之间用制表符分隔')}
+ collect(tables.value,items,new Date(Date.now()+28800000).toISOString().slice(0,19).replace('T',' '))
+ await persist()
+ batchText.value=''
+ importBox.value.close()
+}
 function choose(key){
  selected.value=key
  query.value=''
@@ -41,6 +77,8 @@ async function reload(){
   const parsed=parse(data.body)
   if(parsed.length!==6)throw Error()
   version=data.version
+  const meta=data.body.match(/^<!-- account-names (\S+) -->/)
+  names.value=meta?JSON.parse(decodeURIComponent(meta[1])):{}
   presets.value=data.accounts||JSON.parse(localStorage.getItem('account-list')||'[]')
   tables.value=parsed
   error.value=''
@@ -49,7 +87,7 @@ async function reload(){
  }catch{error.value=online?'云端读取失败，请刷新后重试':'无法读取台账，请使用 npm run dev 启动本地服务'}
 }
 function persist(){
- const body=markdown(tables.value)
+ const body=documentText()
  saving.value=true
  chain=chain.then(async()=>{
   if(error.value)return
@@ -109,7 +147,7 @@ async function restore(event){
 }
 function download(){
  const el=document.createElement('a')
- el.href=URL.createObjectURL(new Blob([markdown(tables.value)],{type:'text/markdown'}))
+ el.href=URL.createObjectURL(new Blob([documentText()],{type:'text/markdown'}))
  el.download='ledger.md'
  el.click()
  setTimeout(()=>URL.revokeObjectURL(el.href),1000)
@@ -143,17 +181,17 @@ setInterval(request,15000)
 <label><input type="checkbox" v-model="sync"> 自动同步</label></div>
 <p v-if="sync">{{status}}　<button @click="request">读取最近采集</button></p>
 <p v-if="error" role="alert">{{error}}</p>
-<nav aria-label="账号筛选"><button v-for="key in ['',...accounts]" :key="key" :class="{active:selected===key}" @click="choose(key)">{{key||'全部账号'}}</button></nav>
+<nav aria-label="账号筛选"><button @click="editNames">设置账号名</button><button v-if="selected" @click="importBox.showModal()">批量导入作品</button><button v-for="key in ['',...accounts]" :key="key" :class="{active:selected===key}" @click="choose(key)">{{display(key)||'全部账号'}}</button></nav>
 <p v-if="online&&!tables.some(t=>t.rows.length)">首次使用，请选择私有迁移文件 <input type="file" accept=".json" @change="restore"></p>
 <section class="stats"><div v-for="(v,k) in {'已录入作品':posts.length||'待采集','浏览 / 播放':sum(3),'点赞':sum(5),'收藏':sum(7)}" :key="k">{{k}}<b>{{v}}</b></div></section>
 <div v-if="!selected" class="scroll"><table><thead><tr><th v-for="h in ['账号','作品','浏览 / 播放','赞','评论','收藏','分享','最近采集']" :key="h">{{h}}</th></tr></thead>
-<tbody><tr v-for="r in overview" :key="r[0]"><td><button @click="choose(r[0])">{{r[0]}}</button></td><td v-for="(v,i) in r.slice(1)" :key="i">{{v}}</td></tr></tbody></table></div>
+<tbody><tr v-for="r in overview" :key="r[0]"><td><button @click="choose(r[0])">{{display(r[0])}}</button></td><td v-for="(v,i) in r.slice(1)" :key="i">{{v}}</td></tr></tbody></table></div>
 <p>待采集表示台账尚无作品记录。账号筛选适用于总览、发布记录和平台数据快照。每篇取最后录入的快照，未知值不参与合计。{{online?"修改自动保存到云端。":"修改自动保存到项目 data 目录。"}}</p>
 <nav><button v-for="(t,i) in tables" :key="i" :class="{active:i===tab}" @click="tab=i">{{t.name}}</button></nav>
 <article>
 <div class="top"><h2>{{current.name}}</h2><input type="search" v-model="query" placeholder="搜索本表记录"><button class="primary" @click="edit()">＋ 新增</button></div>
 <div class="scroll"><table><thead><tr><th>操作</th><th v-for="f in current.fields" :key="f">{{f}}</th></tr></thead>
-<tbody><tr v-for="{row,i} in rows" :key="i"><td><button @click="edit(i)">编辑</button></td><td v-for="(v,j) in row" :key="j">{{v}}</td></tr></tbody></table></div>
+<tbody><tr v-for="{row,i} in rows" :key="i"><td><button @click="edit(i)">编辑</button></td><td v-for="(v,j) in row" :key="j">{{tab===3&&j===7?(names[accountKey(row)]||v):v}}</td></tr></tbody></table></div>
 <p v-if="!rows.length">{{query?"没有匹配的记录":"暂无记录，可手动新增或绑定创作者后台采集"}}</p>
 <p>{{current.note}}</p>
 <div v-if="tab===1" class="calc"><select v-model="style"><option v-for="r in tables[0].rows" :key="r[0]" :value="r[0]">{{r[1]}}</option></select>　计划制作 <input type="number" min="1" v-model.number="qty"> 条　含包装预算 <strong>{{budget(materials,qty)}}</strong></div>
@@ -161,6 +199,8 @@ setInterval(request,15000)
 </article>
 <details><summary>同步与编辑说明</summary><p>各账号使用固定别名。在浏览器加载项目 extension 目录后，打开创作者后台作品列表，点击扩展绑定当前页面。请保留该页并在切换账号前停止采集。仅同步页面能识别的作品和指标，刷新后台可获取最新数据。已有标题和手动快照会保留。若原记录无法自动匹配，请先在发布记录中补充作品ID。采集时间按北京时间记录。</p></details>
 </main>
+<dialog ref="settings"><form @submit.prevent="saveNames"><h2>账号名</h2><p>修改显示名称不影响历史记录或同步绑定。</p><div class="grid"><label v-for="key in accounts" :key="key">{{key}}<input v-model.trim="draftNames[key]" maxlength="60" placeholder="填写平台昵称"></label></div><footer><button type="button" @click="settings.close()">取消</button><button class="primary" :disabled="saving">保存账号名</button></footer></form></dialog>
+<dialog ref="importBox"><form @submit.prevent="importRows"><h2>导入作品 · {{display(selected)}}</h2><p>从表格复制七列，依次为发布时间（YYYY-MM-DD HH:mm）、标题、浏览、评论、点赞、收藏、分享。每行一篇，按标题和时间匹配。</p><textarea aria-label="作品数据" required v-model="batchText" rows="8" style="width:100%"></textarea><footer><button type="button" @click="importBox.close()">取消</button><button class="primary" :disabled="saving">确认导入</button></footer></form></dialog>
 <dialog ref="dialog"><form @submit.prevent="save"><h2>{{editing<0?'新增':'编辑'}} · {{current.name}}</h2>
 <div class="grid"><label v-for="(field,j) in current.fields" :key="field">{{field}}<input :list="tab===3&&j===6?'platforms':tab===3&&j===7?'aliases':undefined" v-model="draft[j]" :required="j===0" :readonly="editing>=0&&j===0&&[0,3].includes(tab)" placeholder="—"></label></div>
 <datalist id="platforms"><option v-for="p in new Set(presets.map(pair=>pair[0]))" :key="p" :value="p"/></datalist>
